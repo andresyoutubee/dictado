@@ -1,0 +1,12 @@
+Dictado incluye estos componentes de código abierto, cada uno con su licencia:
+
+Python (PSF License) - https://www.python.org
+Qt y PySide6 (LGPL v3) - https://www.qt.io - código: https://code.qt.io/cgit/pyside/pyside-setup.git
+PortAudio y sounddevice (MIT) - https://www.portaudio.com
+libsndfile (LGPL 2.1) y soundfile (BSD) - https://libsndfile.github.io/libsndfile/
+Opus, Ogg, Vorbis y FLAC (BSD) - https://xiph.org
+NumPy (BSD) - https://numpy.org
+httpx y httpcore (BSD), certifi (MPL 2.0) - https://www.python-httpx.org
+Letras Geist y Unbounded (SIL Open Font License 1.1) - https://openfontlicense.org
+
+Las bibliotecas de Qt y libsndfile están como archivos separados en la carpeta _internal y se pueden reemplazar.

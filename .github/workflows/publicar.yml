@@ -1,0 +1,27 @@
+# Al subir una etiqueta v1.0.0, v1.0.1…, arma el instalador y lo publica en Releases.
+name: Publicar
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  instalador:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Preparar
+        working-directory: armar
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Armar
+        run: .\armar\armar.ps1
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME armar\salida\Instalar-Dictado.exe --title "Dictado" --notes-file armar\novedades.md

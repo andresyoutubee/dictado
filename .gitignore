@@ -1,0 +1,7 @@
+__pycache__/
+datos/
+armar/.venv/
+armar/build/
+armar/dist/
+armar/salida/
+armar/*.bmp
