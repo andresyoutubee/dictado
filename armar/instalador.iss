@@ -2,7 +2,7 @@
 [Setup]
 AppId={{7C1D2E64-5B0B-4E0B-9C39-5D1C7A0DC7A1}
 AppName=Dictado
-AppVersion=1.0.1
+AppVersion={#Version}
 AppVerName=Dictado
 AppPublisher=Andresito
 AppPublisherURL=https://x.com/andresyoutubee
@@ -43,8 +43,15 @@ Name: "{autodesktop}\Dictado"; Filename: "{app}\Dictado.exe"; AppUserModelID: "D
 
 [Run]
 Filename: "{app}\Dictado.exe"; Description: "Abrir Dictado"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Dictado.exe"; Parameters: "--actualizado"; Flags: nowait; Check: DesdeElBoton
 
 [Code]
+{ El botón «Actualizar» del programa instala en silencio y con /ABRIR=1 }
+function DesdeElBoton: Boolean;
+begin
+  Result := ExpandConstant('{param:ABRIR|0}') = '1';
+end;
+
 procedure Cerrar;
 var r: Integer;
 begin

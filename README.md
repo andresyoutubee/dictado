@@ -27,6 +27,7 @@ La tecla la eliges tú: en **Ajustes**, aprieta el botón de la tecla y toca la 
 
 - El micrófono se abre solo mientras dictas, salvo que actives «Siempre listo».
 - El audio y el texto van a Groq para transcribir y corregir. No pasan por ningún otro servidor.
+- Dictado mira en GitHub si hay una versión nueva. Si la hay, te muestra el botón **Actualizar**: la baja, la instala y se vuelve a abrir, con tu clave y tus dictados como estaban.
 - Tu clave, tus ajustes y tus dictados quedan en tu PC, en `%LOCALAPPDATA%\Dictado`.
 
 ## Armarlo desde el código

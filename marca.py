@@ -38,6 +38,7 @@ QPushButton:disabled { color: rgba(255,255,255,150); }
 #principal { background: #FFFFFF; color: #0B0C1C; font-weight: 600; }
 #principal:hover { background: #DFE1FF; }
 #principal:focus { border: 2px solid #0B0C1C; }
+#nueva { border: 2px solid #FFFFFF; font-weight: 600; padding: 6px 15px; }
 #nav { background: transparent; padding: 7px 15px; }
 #nav:hover { background: rgba(255,255,255,34); }
 #nav:checked { background: #FFFFFF; color: #0B0C1C; font-weight: 600; }

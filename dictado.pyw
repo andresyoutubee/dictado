@@ -14,6 +14,7 @@ from PySide6.QtGui import QAction, QGuiApplication, QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
+import actualizar
 import marca
 import nucleo
 import teclado
@@ -97,6 +98,9 @@ class Motor(QObject):
         """Mientras eliges otra tecla, la actual no dicta."""
         self.eligiendo = si
         self.cambiar_tecla()
+
+    def ocupado(self):
+        return bool(self.grabacion or self.en_cola or self.por_pegar or self._pegando)
 
     def pausar(self, si):
         self.pausado = si
@@ -328,7 +332,7 @@ def main():
     ventana = Ventana(config, registro, motor)
     servidor.newConnection.connect(lambda: (servidor.nextPendingConnection(), ventana.traer()))
 
-    bandeja = QSystemTrayIcon(icono, toolTip="Dictado")
+    bandeja = QSystemTrayIcon(icono, toolTip=f"Dictado {actualizar.VERSION}")
     menu = QMenu()
     menu.addAction("Abrir", ventana.traer)
     menu.addAction("Copiar último dictado", lambda: next(
@@ -342,6 +346,20 @@ def main():
     bandeja.activated.connect(lambda r: r == QSystemTrayIcon.Trigger and ventana.traer())
     bandeja.show()
     motor.cuidar_micro()
+
+    def avisar_version(version):
+        if config.get("avisada") != version and not ventana.isActiveWindow():  # una sola vez por versión
+            config.poner("avisada", version)
+            bandeja.showMessage("Hay una versión nueva de Dictado", "Ábrelo y aprieta Actualizar.", icono)
+    nuevas = actualizar.Actualizador(motor)
+    ventana.con_actualizador(nuevas)
+    nuevas.hay.connect(avisar_version)
+    nuevas.instalando.connect(bandeja.hide)
+    nuevas.fallo.connect(lambda e: (bandeja.show(), pastilla.mensaje(e, 4500)))
+    bandeja.messageClicked.connect(ventana.traer)
+    nuevas.empezar()
+    if "--actualizado" in sys.argv:
+        pastilla.mensaje(f"Listo, ya tienes la {actualizar.VERSION}", 4500)
     if "--oculto" not in sys.argv:
         ventana.traer()
     return app.exec()

@@ -1,4 +1,6 @@
-**Nuevo:** eliges la tecla que quieras para dictar (F6, Ctrl + Alt + D…) en Ajustes, y el relieve se ve mejor. Si ya tenías Dictado, instala esta versión encima: tus dictados y tu clave se conservan.
+**Nuevo:** Dictado avisa cuando hay una versión nueva y se actualiza con un clic. También eliges la tecla que quieras para dictar (F6, Ctrl + Alt + D…) en Ajustes.
+
+Si ya lo tenías, instala esta encima: tus dictados y tu clave se conservan. Es la última vez que tienes que bajarlo a mano.
 
 Descarga **Instalar-Dictado.exe**, ábrelo y pega tu clave de Groq.
 

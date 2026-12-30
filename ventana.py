@@ -197,6 +197,9 @@ class Ventana(QWidget):
         arriba.setContentsMargins(30, 18, 26, 8)
         arriba.addWidget(etiqueta("Dictado", "nombre"))
         arriba.addStretch()
+        self.nueva = boton("", "nueva", lambda: self.actualizador.instalar())
+        self.nueva.hide()
+        arriba.addWidget(self.nueva)
         self.paginas = QStackedWidget()
         self.grupo = grupo = QButtonGroup(self)
         self.nav = []
@@ -226,6 +229,19 @@ class Ventana(QWidget):
         self.clave_probada.connect(self._con_clave)
         self.refrescar()
         self.ir(0 if nucleo.claves() else 2)
+
+    def con_actualizador(self, a):
+        """El botón «Actualizar» aparece solo cuando hay una versión nueva."""
+        self.actualizador = a
+
+        def decir(texto, se_puede):
+            self.nueva.setText(texto)
+            self.nueva.setEnabled(se_puede)
+            self.nueva.show()
+        a.hay.connect(lambda v: decir(f"Actualizar a la {v}", True))
+        a.avance.connect(lambda n: decir(f"Bajando… {n} %", False))
+        a.instalando.connect(lambda: decir("Instalando…", False))
+        a.fallo.connect(lambda _: decir("Actualizar otra vez", True))
 
     def ir(self, pagina):
         if pagina == 1 and not self.motor.grabacion:
