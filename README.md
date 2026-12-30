@@ -18,10 +18,11 @@ Necesitas Windows 10 u 11 de 64 bits y un micrófono.
 |---|---|
 | Dictar | Mantén **Ctrl + Espacio**, habla y suelta |
 | Hablar sin sostener la tecla | Dos toques rápidos para empezar y uno para terminar |
+| Usar siempre un solo toque | En **Ajustes**, en «Cómo usarla», elige un toque para empezar y otro para terminar |
 | Cancelar | Esc |
 | Abrir la ventana | El ícono azul junto al reloj |
 
-La tecla la eliges tú: en **Ajustes**, aprieta el botón de la tecla y toca la que quieras, por ejemplo F6. Ahí también puedes cambiar el micrófono y el idioma, y anotar nombres o marcas que suele oír mal.
+La tecla la eliges tú: en **Ajustes**, aprieta el botón de la tecla y toca la que quieras, por ejemplo F6 o un botón lateral del mouse. Ahí también puedes cambiar el micrófono y el idioma, y anotar nombres o marcas que suele oír mal.
 
 ## Tu voz y tus datos
 

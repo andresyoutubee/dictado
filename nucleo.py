@@ -37,6 +37,7 @@ CORRECTORES = {
 
 CONFIG_INICIAL = {
     "tecla": "ctrl_espacio",
+    "al_apretar": "mantener",  # o «toque»: uno para empezar y otro para terminar
     "microfono": "",
     "siempre_listo": False,
     "idioma": "es",

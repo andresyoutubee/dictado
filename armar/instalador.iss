@@ -60,10 +60,40 @@ begin
   Sleep(400);
 end;
 
+{ Verdadero si el programa instalado sigue abierto: hasta que se cierre no se puede reemplazar }
+function EnUso: Boolean;
+var f: TFileStream; i: Integer;
+begin
+  Result := False;
+  if not FileExists(ExpandConstant('{app}\Dictado.exe')) then exit;
+  for i := 1 to 10 do begin
+    try
+      f := TFileStream.Create(ExpandConstant('{app}\Dictado.exe'), fmOpenReadWrite or fmShareExclusive);
+      f.Free;
+      Result := False;
+      exit;
+    except
+      Result := True;
+    end;
+    Sleep(300);
+  end;
+end;
+
+{ Se comprueba antes de tocar ningún archivo: si no se puede cerrar, el Dictado que tenías queda entero }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  Cerrar;
   Result := '';
+  Cerrar;
+  while EnUso do begin
+    if SuppressibleMsgBox('Dictado sigue abierto y Windows no deja cerrarlo desde aquí.' + #13#10#13#10 +
+        'Ciérralo tú: clic derecho en su ícono, junto al reloj, y Salir. Después toca Reintentar.' + #13#10#13#10 +
+        'Si no ves el ícono, cancela, reinicia la PC y abre otra vez este instalador.',
+        mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then begin
+      Result := 'Dictado sigue abierto, así que no se cambió nada. Ciérralo o reinicia la PC y abre otra vez este instalador.';
+      exit;
+    end;
+    Cerrar;
+  end;
 end;
 
 procedure CurUninstallStepChanged(Paso: TUninstallStep);

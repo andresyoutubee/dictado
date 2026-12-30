@@ -9,6 +9,13 @@ from collections import deque
 from datetime import datetime
 from pathlib import Path
 
+import teclado
+
+if __name__ == "__main__" and "--mouse" in sys.argv:  # el proceso que cuida el botón del mouse no necesita nada más
+    con, vk, senal, padre = sys.argv[sys.argv.index("--mouse") + 1:]
+    teclado.vigilar_mouse(int(con), int(vk), senal, int(padre))
+    sys.exit()
+
 from PySide6.QtCore import QLocale, QMimeData, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -17,7 +24,6 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 import actualizar
 import marca
 import nucleo
-import teclado
 from marca import Pastilla
 from ventana import Ventana
 
@@ -79,7 +85,7 @@ class Motor(QObject):
             self.gatillo.cerrar()
         if self.pausado or self.eligiendo:  # la tecla queda libre para los demás programas
             return
-        self.gatillo = teclado.Gatillo(self.config["tecla"])
+        self.gatillo = teclado.Gatillo(self.config["tecla"], self.config["al_apretar"] == "toque")
         if self.gatillo.atajo and self.gatillo.atajo.ocupada:
             self.pastilla.mensaje(f"Otro programa ya usa {self.gatillo.nombre}", 5000)
 

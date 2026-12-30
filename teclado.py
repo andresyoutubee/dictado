@@ -1,6 +1,10 @@
 """Windows: leer la tecla de dictado y pegar el texto donde está el cursor."""
 import ctypes
 import ctypes.wintypes as w
+import gc
+import os
+import subprocess
+import sys
 import threading
 import time
 
@@ -12,11 +16,14 @@ ESPACIO, CTRL_DERECHO = 0x20, 0xA3
 ALT, CTRL, SHIFT = 1, 2, 4  # los números que usa Windows para las combinaciones
 _CONOCIDAS = {"ctrl_espacio": (CTRL, ESPACIO), "ctrl_der": (0, CTRL_DERECHO), "f8": (0, 0x77), "f9": (0, 0x78),
               "pausa": (0, 0x13)}
-_NOMBRES = {0x08: "Retroceso", 0x09: "Tab", 0x0D: "Enter", 0x13: "Pausa", 0x20: "Espacio", 0x21: "Re Pág",
+RUEDA, ATRAS, ADELANTE = MOUSE = (0x04, 0x05, 0x06)
+_NOMBRES = {RUEDA: "Rueda del mouse", ATRAS: "Botón atrás del mouse", ADELANTE: "Botón adelante del mouse",
+            0x14: "Bloq Mayús", 0x90: "Bloq Num", 0x5D: "Menú", 0xAD: "Silencio", 0xAE: "Bajar volumen",
+            0xAF: "Subir volumen", 0xB0: "Siguiente", 0xB1: "Anterior", 0xB2: "Detener", 0xB3: "Reproducir",
+            0x08: "Retroceso", 0x09: "Tab", 0x0D: "Enter", 0x13: "Pausa", 0x20: "Espacio", 0x21: "Re Pág",
             0x22: "Av Pág", 0x23: "Fin", 0x24: "Inicio", 0x25: "Flecha izquierda", 0x26: "Flecha arriba",
             0x27: "Flecha derecha", 0x28: "Flecha abajo", 0x2D: "Insert", 0x2E: "Supr", 0x91: "Bloq Despl",
             0xA3: "Ctrl derecho", 0x6A: "Num *", 0x6B: "Num +", 0x6D: "Num -", 0x6E: "Num .", 0x6F: "Num /"}
-_SOLAS = {0x13, 0x2D, 0x91, CTRL_DERECHO, *range(0x70, 0x88), *range(0xA6, 0xB8)}  # no sirven para escribir
 ESC = 0x1B
 JUEGOS = {"cod.exe"}  # con uno de estos delante, la tecla es del juego
 _MODIFICADORES = (0x10, 0x11, 0x12, 0x5B, 0x5C)  # Shift, Ctrl, Alt, Windows
@@ -62,14 +69,24 @@ def nombre_tecla(con, vk):
     return " + ".join([n for n, m in (("Ctrl", CTRL), ("Alt", ALT), ("Shift", SHIFT)) if con & m] + [nombre])
 
 
+def _hace_falta(vk):
+    """Si dictaras con esa tecla sola, te quedarías sin ella para escribir o moverte por el texto."""
+    if vk in (0x08, 0x09, 0x0D, ESPACIO, 0x25, 0x26, 0x27, 0x28):
+        return True
+    if vk in MOUSE or 0x60 <= vk <= 0x6F:  # el teclado numérico está repetido arriba
+        return False
+    letra = user32.MapVirtualKeyW(vk, 2)
+    return bool(letra & 0x80000000) or chr(letra & 0xFFFF).isalnum() or (letra > 32 and chr(letra & 0xFFFF) in ",.-;:'\"")
+
+
 def por_que_no(con, vk):
     """Por qué no se puede dictar con esa tecla, o nada si se puede."""
-    if not 0x08 <= vk < 0xFF or con & ~7:
-        return "Esa tecla no se puede usar. Elige otra."
+    if vk not in MOUSE and not 0x08 <= vk < 0xFF or con & ~7:
+        return "Esa no se puede usar. Prueba F6 o un botón del mouse."
     if vk == 0x7B and not con:
         return "Windows se guarda F12. Elige otra."
-    if vk not in _SOLAS and not con & (CTRL | ALT):
-        return "Esa la necesitas para escribir. Combínala con Ctrl o Alt."
+    if _hace_falta(vk) and not con & (CTRL | ALT):
+        return f"{nombre_tecla(0, vk)} sola no, la necesitas para escribir. Prueba F6 o el mouse."
     if (con == CTRL and vk in b"ACVXZ") or (con & ALT and vk in (0x09, 0x73)) or vk == ESC:
         return f"{nombre_tecla(con, vk)} ya tiene otro uso. Elige otra."
     return ""
@@ -203,6 +220,9 @@ class Atajo:
         self.esc = si
         user32.PostThreadMessageW(self._hilo.native_id, 0, 0, 0)
 
+    def _reservar(self):
+        return bool(user32.RegisterHotKey(None, 1, 0x4000 | self.con, self.vk))  # sin repetir
+
     def _escuchar(self):
         mensaje, puesta, con_esc = w.MSG(), False, False
         while not self._fin:
@@ -211,7 +231,7 @@ class Atajo:
                 user32.UnregisterHotKey(None, 1)
                 puesta = False
             elif not puesta and not jugando:
-                puesta = bool(user32.RegisterHotKey(None, 1, 0x4000 | self.con, self.vk))  # sin repetir
+                puesta = self._reservar()
                 self.ocupada = not puesta
             if con_esc != (self.esc and not jugando):
                 con_esc = not con_esc
@@ -239,25 +259,139 @@ class Atajo:
         self.abajo = self.sostenida = False
         for m in restos:
             user32.UnregisterHotKey(None, 10 + m)
+        if self.vk in (0x14, 0x90, 0x91):  # Bloq Mayús y sus hermanas cambian igual: se dejan como estaban
+            user32.UnregisterHotKey(None, 1)
+            enviar_teclas((self.vk, False), (self.vk, True))
+            time.sleep(0.03)
+            self._reservar()
         mensaje = w.MSG()  # los avisos que se juntaron mientras seguía apretada no son toques nuevos
         while user32.PeekMessageW(ctypes.byref(mensaje), None, 0x0312, 0x0312, 1):
             pass
+
+
+# ---------------------------------------------------------------- reservar un botón del mouse
+
+class _DatoMouse(ctypes.Structure):
+    _fields_ = [("pt", w.POINT), ("mouseData", w.DWORD), ("flags", w.DWORD), ("time", w.DWORD), ("extra", ctypes.c_size_t)]
+
+
+_GANCHO = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, w.WPARAM, w.LPARAM)
+user32.SetWindowsHookExW.argtypes = [ctypes.c_int, _GANCHO, w.HINSTANCE, w.DWORD]
+user32.SetWindowsHookExW.restype = w.HANDLE
+user32.UnhookWindowsHookEx.argtypes = [w.HANDLE]
+user32.CallNextHookEx.argtypes = [w.HANDLE, ctypes.c_int, w.WPARAM, w.LPARAM]
+user32.CallNextHookEx.restype = ctypes.c_ssize_t
+user32.GetMessageW.argtypes = [ctypes.POINTER(w.MSG), w.HWND, w.UINT, w.UINT]
+user32.SetTimer.argtypes = [w.HWND, ctypes.c_size_t, w.UINT, ctypes.c_void_p]
+user32.SetTimer.restype = ctypes.c_size_t
+user32.KillTimer.argtypes = [w.HWND, ctypes.c_size_t]
+kernel32.CreateEventW.argtypes = [ctypes.c_void_p, w.BOOL, w.BOOL, w.LPCWSTR]
+kernel32.CreateEventW.restype = w.HANDLE
+kernel32.OpenEventW.argtypes = [w.DWORD, w.BOOL, w.LPCWSTR]
+kernel32.OpenEventW.restype = w.HANDLE
+kernel32.SetEvent.argtypes = kernel32.ResetEvent.argtypes = [w.HANDLE]
+kernel32.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
+kernel32.GetCurrentProcess.restype = w.HANDLE
+kernel32.SetProcessInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD]
+kernel32.SetPriorityClass.argtypes = [w.HANDLE, w.DWORD]
+
+
+class AtajoMouse(Atajo):
+    """Lo mismo con un botón del mouse: mientras dicta, no hace «atrás» ni «adelante» en el navegador.
+
+    Lo cuida un proceso aparte: el mouse de todo Windows espera a quien lo vigila, y este está ocupado dibujando.
+    """
+
+    def __init__(self, con, vk):
+        nombre = f"Local\\Dictado-{os.getpid()}-{time.monotonic_ns()}"
+        self._senal = kernel32.CreateEventW(None, True, False, nombre)
+        programa = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, sys.modules["__main__"].__file__]
+        self._vigia = subprocess.Popen([*programa, "--mouse", str(con), str(vk), nombre, str(os.getpid())],
+                                       creationflags=subprocess.CREATE_NO_WINDOW)
+        super().__init__(con, vk)
+
+    @property
+    def abajo(self):
+        return kernel32.WaitForSingleObject(self._senal, 0) == 0
+
+    @abajo.setter
+    def abajo(self, _):
+        """Lo dice el otro proceso."""
+
+    sostenida = abajo
+
+    def _reservar(self):
+        return True
+
+    def cerrar(self):
+        self._vigia.terminate()
+        super().cerrar()
+        kernel32.ResetEvent(self._senal)
+
+
+def vigilar_mouse(con, vk, nombre, padre):
+    """El proceso aparte: avisa cuándo está apretado el botón y no se lo deja ver a los demás programas."""
+    gc.disable()
+    a_fondo = (w.ULONG * 3)(1, 1, 0)  # sin esto Windows lo manda a los núcleos lentos y se nota en el puntero
+    kernel32.SetProcessInformation(kernel32.GetCurrentProcess(), 4, a_fondo, ctypes.sizeof(a_fondo))
+    kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), 0x80)
+    senal, padre = kernel32.OpenEventW(2, False, nombre), kernel32.OpenProcess(0x100000, False, padre)
+    if not senal or not padre:
+        return
+    piden = [v for v, m in ((0x11, CTRL), (0x12, ALT), (0x10, SHIFT)) if con & m]
+    lateral, tomado, desde = vk != RUEDA, False, 0.0
+    baja, sube = (0x020B, 0x020C) if lateral else (0x0207, 0x0208)
+
+    def gancho(codigo, aviso, dato):
+        nonlocal tomado, desde
+        if (aviso == baja or aviso == sube) and codigo == 0:
+            if not lateral or _DatoMouse.from_address(dato).mouseData >> 16 == vk - 4:
+                if aviso == baja and all(apretada(v) == (v in piden) for v in (0x10, 0x11, 0x12)):
+                    tomado, desde = True, time.monotonic()
+                    kernel32.SetEvent(senal)
+                    return 1
+                if aviso == sube and tomado:
+                    tomado, falta = False, desde + 0.045 - time.monotonic()
+                    if falta > 0:  # un clic muy corto también se tiene que ver
+                        user32.SetTimer(None, 0, int(falta * 1000) + 1, None)
+                    else:
+                        kernel32.ResetEvent(senal)
+                    return 1
+        return user32.CallNextHookEx(None, codigo, aviso, dato)
+
+    gancho = _GANCHO(gancho)
+    mensaje, puesto = w.MSG(), None
+    reloj = user32.SetTimer(None, 0, 300, None)
+    while kernel32.WaitForSingleObject(padre, 0):  # hasta que se cierre Dictado
+        jugando = programa_delante() in JUEGOS
+        # Si Windows lo sacó por tardar, el botón se ve apretado sin haber pasado por aquí: se vuelve a poner
+        if puesto and (jugando or (apretada(vk) and not tomado)):
+            user32.UnhookWindowsHookEx(puesto)
+            puesto = None
+        if not puesto and not jugando:
+            puesto = user32.SetWindowsHookExW(14, gancho, None, 0)
+        user32.GetMessageW(ctypes.byref(mensaje), None, 0, 0)
+        if mensaje.message == 0x0113 and mensaje.wParam != reloj:
+            user32.KillTimer(None, mensaje.wParam)
+            if not tomado:
+                kernel32.ResetEvent(senal)
 
 
 # ---------------------------------------------------------------- estado de la tecla
 
 class Gatillo:
     """Mantener = habla mientras aprieta. Doble toque = manos libres hasta el próximo toque. Esc = cancelar.
+    Con un_toque, el primero empieza y el siguiente termina, dure lo que dure cada uno.
 
     paso() se llama cada pocos milisegundos y devuelve: empezar, terminar, cancelar, libre o None.
     """
     TOQUE = 0.35
     DOBLE = 0.40
 
-    def __init__(self, clave):
-        (self.con, self.vk), self.estado = leer_tecla(clave), "quieto"
+    def __init__(self, clave, un_toque=False):
+        (self.con, self.vk), self.estado, self.un_toque = leer_tecla(clave), "quieto", un_toque
         self.nombre = nombre_tecla(self.con, self.vk)
-        self.atajo = Atajo(self.con, self.vk) if self.vk != CTRL_DERECHO else None
+        self.atajo = None if self.vk == CTRL_DERECHO else (AtajoMouse if self.vk in MOUSE else Atajo)(self.con, self.vk)
         self._desde, self._base, self._antes = 0.0, set(), self._abajo()
 
     def _abajo(self):
@@ -300,6 +434,9 @@ class Gatillo:
                 self.estado = "quieto"
                 return "cancelar"
             if sube:
+                if self.un_toque:
+                    self.estado = "libre"
+                    return "libre"
                 if ahora - self._desde >= self.TOQUE:
                     self.estado = "quieto"
                     return "terminar"

@@ -7,9 +7,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy,
-                               QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout,
+                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
+                               QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 import nucleo
 import teclado
@@ -47,10 +47,11 @@ def cuenta(n, uno, varios):
 
 
 class BotonTecla(QPushButton):
-    """Lo aprietas, tocas la tecla que quieres y queda elegida."""
+    """Lo aprietas, tocas la tecla o el botón del mouse que quieres y queda elegido."""
     aviso = Signal(str)
     elegida = Signal()
     CON = ((Qt.ControlModifier, teclado.CTRL), (Qt.AltModifier, teclado.ALT), (Qt.ShiftModifier, teclado.SHIFT))
+    MOUSE = {Qt.MiddleButton: teclado.RUEDA, Qt.BackButton: teclado.ATRAS, Qt.ForwardButton: teclado.ADELANTE}
     SUELTAS = {Qt.Key_Control: "Ctrl", Qt.Key_Alt: "Alt", Qt.Key_Shift: "Shift", Qt.Key_AltGr: "Alt", Qt.Key_Meta: ""}
 
     def __init__(self, motor):
@@ -67,15 +68,17 @@ class BotonTecla(QPushButton):
     def _esperar(self):
         self.esperando, self.lista, self.ctrl_der = True, None, False
         self.motor.esperar_tecla(True)
-        self.setText("Aprieta la tecla…")
-        self.aviso.emit("Esc para dejar la de antes.")
+        self.setText("Aprieta la tecla o el botón…")
+        self.aviso.emit("Esc para dejar la de antes. En algunas notebooks, F6 es Fn + F6.")
         self.grabKeyboard()
+        QApplication.instance().installEventFilter(self)  # el mouse puede estar en cualquier lugar de la ventana
 
     def _terminar(self, clave=None):
         if not self.esperando:
             return
         self.esperando = False
         self.releaseKeyboard()
+        QApplication.instance().removeEventFilter(self)
         aviso = ""
         if clave is None:
             self.motor.esperar_tecla(False)
@@ -84,6 +87,26 @@ class BotonTecla(QPushButton):
         self.poner_nombre()
         self.aviso.emit(aviso)
         self.elegida.emit()
+
+    def _elegir(self, con, vk):
+        problema = teclado.por_que_no(con, vk)
+        if problema:
+            return self.aviso.emit(problema)
+        self.lista = f"{con}+{vk}"
+        self.setText(teclado.nombre_tecla(con, vk))
+        QTimer.singleShot(1500, lambda lista=self.lista: self.lista == lista and self._terminar(lista))
+
+    def eventFilter(self, quien, e):
+        if not self.esperando or e.type() not in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick, QEvent.MouseButtonRelease):
+            return False
+        if not quien.isWidgetType() or e.button() not in self.MOUSE:
+            return False
+        if e.type() != QEvent.MouseButtonRelease:
+            if not self.lista:
+                self._elegir(sum(m for q, m in self.CON if e.modifiers() & q), self.MOUSE[e.button()])
+        elif self.lista:
+            self._terminar(self.lista)
+        return True
 
     def event(self, e):
         if self.esperando and e.type() == QEvent.ShortcutOverride:
@@ -109,12 +132,7 @@ class BotonTecla(QPushButton):
         vk = e.nativeVirtualKey()
         if vk == teclado.ESC and not con:
             return self._terminar()
-        problema = teclado.por_que_no(con, vk)
-        if problema:
-            return self.aviso.emit(problema)
-        self.lista = f"{con}+{vk}"
-        self.setText(teclado.nombre_tecla(con, vk))
-        QTimer.singleShot(1500, lambda lista=self.lista: self.lista == lista and self._terminar(lista))
+        self._elegir(con, vk)
 
     def keyReleaseEvent(self, e):
         if not self.esperando:
@@ -126,6 +144,8 @@ class BotonTecla(QPushButton):
             self._terminar(self.lista)
         elif self.ctrl_der and e.key() == Qt.Key_Control:
             self._terminar("ctrl_der")
+        elif e.key() in self.SUELTAS:
+            self.aviso.emit("Esa sola no. Combínala con otra, como Ctrl + Alt + D.")
 
     def focusOutEvent(self, e):
         super().focusOutEvent(e)
@@ -333,7 +353,8 @@ class Ventana(QWidget):
         r.setSpacing(14)
         self.tecla = etiqueta("", "tecla")
         r.addWidget(self.tecla)
-        r.addWidget(etiqueta("Mantenla, habla y suéltala.\nDos toques: manos libres. Esc: cancelar."), 1)
+        self.como = etiqueta("")
+        r.addWidget(self.como, 1)
         t.addLayout(r)
         caja.addWidget(portada)
         self.scroll = QScrollArea(widgetResizable=True, horizontalScrollBarPolicy=Qt.ScrollBarAlwaysOff)
@@ -349,6 +370,9 @@ class Ventana(QWidget):
                                                       cuenta(mes["palabras"], "palabra", "palabras"),
                                                       dolares(mes["usd"]))))
         self.tecla.setText(teclado.nombre_tecla(*teclado.leer_tecla(self.config["tecla"])))
+        un_toque = self.config["al_apretar"] == "toque"
+        self.como.setText("Un toque para empezar y otro para terminar.\nEsc: cancelar." if un_toque else
+                          "Mantenla, habla y suéltala.\nDos toques: manos libres. Esc: cancelar.")
         if not self.isVisible():
             return
         lista = QWidget(objectName="lista")
@@ -359,7 +383,7 @@ class Ventana(QWidget):
             caja.addWidget(Fila(e, self.motor))
         if not self.registro.entradas:
             caja.addSpacing(26)
-            vacio = etiqueta("Haz la prueba: abre un chat, mantén la tecla y di algo.\nTus dictados quedan guardados aquí.", None, True)
+            vacio = etiqueta(f"Haz la prueba: abre un chat, {'toca' if un_toque else 'mantén'} la tecla y di algo.\nTus dictados quedan guardados aquí.", None, True)
             vacio.setAlignment(Qt.AlignCenter)
             caja.addWidget(vacio)
         caja.addStretch()
@@ -415,7 +439,10 @@ class Ventana(QWidget):
         c.setSpacing(6)
         c.addWidget(tecla)
         c.addWidget(aviso)
-        poner("Tecla para dictar", "Aprieta el botón y después la tecla que quieras: F6, Ctrl + Alt + D…", campo)
+        poner("Tecla para dictar", "Aprieta aquí al lado y después la tecla que quieras, o un botón del mouse.", campo)
+        poner("Cómo usarla", None, lista([("mantener", "Mantenerla apretada mientras hablo"),
+                                          ("toque", "Un toque para empezar y otro para terminar")], "al_apretar",
+                                         lambda: (self.motor.cambiar_tecla(), self.refrescar())))
         self.micros = lista([("", "El que usa Windows")], "microfono", self.motor.cambiar_micro)
         self._listar_micros()
         poner("Micrófono", None, self.micros)
