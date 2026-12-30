@@ -2,7 +2,7 @@
 
 Habla y se escribe solo, en cualquier programa de Windows. Mantienes una tecla, hablas y el texto aparece donde tienes el cursor, ya corregido: con puntuación, sin muletillas y con tus correcciones resueltas («el lunes, no, mejor el martes» queda en «el martes»).
 
-Es gratis. Usa Groq para pasar la voz a texto y para corregirla, con una clave que creas tú.
+El programa es gratis. Usa Groq para pasar la voz a texto y para corregirla, con una clave que creas tú. Groq tiene un plan gratis con límites de uso: los tuyos los ves en [tu cuenta](https://console.groq.com/settings/limits).
 
 ## Instalarlo
 
