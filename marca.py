@@ -1,15 +1,21 @@
 """El aspecto de Dictado: azul eléctrico, voz hecha de puntos, triángulos de «play» y letra gruesa."""
 import ctypes
+import ctypes.wintypes as w
 import math
 import time
 from collections import deque
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, Qt, QTimer
+from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QPropertyAnimation, QRectF, Qt, QTimer
 from PySide6.QtGui import (QColor, QCursor, QFont, QFontDatabase, QFontMetrics, QGuiApplication, QImage, QPainter, QPen,
                            QPixmap, QPolygonF)
 from PySide6.QtWidgets import QWidget
+
+user32 = ctypes.WinDLL("user32")
+user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [w.POINT], w.HWND
+user32.GetAncestor.argtypes, user32.GetAncestor.restype = [w.HWND, w.UINT], w.HWND
+user32.GetWindowRect.argtypes = [w.HWND, ctypes.c_void_p]
 
 RAIZ = Path(__file__).resolve().parent
 AZUL, BLANCO = QColor("#1822E6"), QColor("#FFFFFF")
@@ -95,6 +101,7 @@ def triangulo(x, y, r):
 class Relieve(QWidget):
     """Un terreno de puntos en perspectiva: lo que dices entra por delante como una montaña y se aleja."""
     COLUMNAS, FILAS, VUELTA = 130, 52, 208
+    CALMA = 9  # segundos que se mueve sin que le hables
 
     def __init__(self, nivel=lambda: 0.0, pie=0):
         super().__init__()
@@ -104,6 +111,10 @@ class Relieve(QWidget):
         self.voz, self.avance, self.paso, self.sellos = np.zeros(self.FILAS + 1), 0.0, 0, {}
         self.lienzo = np.zeros(0, np.uint32)
         self.montes = self._montes()
+        self.ondas = [f(self.x * 1.25 * k) for k in (5, 11) for f in (np.sin, np.cos)]
+        self.filtro = np.hanning(13) / np.hanning(13).sum()
+        self.sello_de = np.repeat(np.arange(self.FILAS + 1) * 16, self.COLUMNAS)
+        self.movido, self.mirado, self.tapado = 0.0, 0.0, False
         self.reloj = QTimer(self, interval=40, timeout=self._cuadro)
 
     def _montes(self):
@@ -121,22 +132,59 @@ class Relieve(QWidget):
 
     def showEvent(self, e):
         super().showEvent(e)
-        self.antes = time.monotonic()
-        if not self.quieto:
-            self.reloj.start()
+        self.despertar()
 
     def hideEvent(self, e):
         super().hideEvent(e)
         self.reloj.stop()
 
+    def enterEvent(self, e):
+        super().enterEvent(e)
+        self.despertar()
+
+    def event(self, e):
+        if e.type() == QEvent.WindowActivate:
+            self.despertar()
+        return super().event(e)
+
+    def despertar(self):
+        """Se mueve si le hablas o recién miraste la ventana. Después se detiene del todo y no gasta nada."""
+        self.antes = self.movido = time.monotonic()
+        self.tapado = False
+        if not self.quieto and self.isVisible():
+            self.reloj.start(40)
+
+    def _tapado(self):
+        """Con otras ventanas encima no se ve: dibujarlo sería gastar de más."""
+        ventana, r = int(self.window().winId()), w.RECT()
+        user32.GetWindowRect(ventana, ctypes.byref(r))
+        ancho, alto = r.right - r.left, (r.bottom - r.top) // 2  # el relieve ocupa la mitad de arriba
+        return not any(user32.GetAncestor(user32.WindowFromPoint(w.POINT(r.left + ancho * x // 10, r.top + alto * y // 8)), 2)
+                       == ventana for x in (1, 3, 5, 7, 9) for y in (1, 3, 5, 7))
+
     def _cuadro(self):
         n = self.nivel()
         ahora = time.monotonic()
         paso, self.antes = min(.1, ahora - self.antes), ahora
-        if self.window().isMinimized() or not (n or self.window().isActiveWindow() or self.voz.max() > .02):
-            return  # con otra ventana delante y sin voz, descansa
+        voz, activa = n or self.voz.max() > .02, self.window().isActiveWindow()
+        if n:
+            self.movido = ahora
+        calma = min(1.0, (self.movido + self.CALMA - ahora) / 2)  # al final va frenando
+        if voz and not activa and ahora - self.mirado > .5:
+            self.mirado, self.tapado = ahora, self._tapado()
+        if self.window().isMinimized() or (self.tapado and not activa) or not (voz or activa and calma > 0):
+            if n:
+                self.reloj.setInterval(500)  # por si vuelves a verla mientras hablas
+                return
+            self.reloj.stop()
+            if voz:
+                self.voz[:] = 0
+                self.update()
+            return
+        if not voz:
+            paso *= max(0.0, calma)
         self.t += paso
-        self.reloj.setInterval(40 if n or self.voz.max() > .02 else 66)  # en calma, menos cuadros
+        self.reloj.setInterval(40 if voz and activa else 66)  # en calma o con otra ventana delante, menos cuadros
         alto = min(1.0, max(0.0, (20 * math.log10(max(n, 1e-5)) + 50) / 34)) if n else 0.0
         self.voz[0] += (alto - self.voz[0]) * .4
         self.avance += paso * 18
@@ -144,7 +192,7 @@ class Relieve(QWidget):
             self.avance -= 1
             self.paso += 1
             self.voz = np.concatenate([self.voz[:1], self.voz[:-1]])
-        self.update()
+        self.update(0, 0, self.width(), self.height() - self.pie + 4)  # sin los textos de abajo; 4: medio punto
 
     def _terreno(self):
         """Dónde cae cada punto, cuánto brilla y qué tamaño tiene, de adelante hacia atrás."""
@@ -152,52 +200,62 @@ class Relieve(QWidget):
         n = np.arange(self.FILAS + 1)
         fila = n[:, None] + self.avance
         lejos = 1 + fila * .085
-        x = self.x * 1.25
-        calma = np.sin(x * 5 + self.t * .8 + fila * .115) * .055 + np.sin(x * 11 - self.t * 1.1 + fila * .2) * .025
-        filtro = np.hanning(13)
-        voz = np.convolve(np.pad(self.voz, 6, "edge"), filtro / filtro.sum(), "valid")
+        a, b = self.t * .8 + fila * .115, fila * .2 - self.t * 1.1
+        s5, c5, s11, c11 = self.ondas
+        calma = (s5 * np.cos(a) + c5 * np.sin(a)) * .055 + (s11 * np.cos(b) + c11 * np.sin(b)) * .025
+        voz = np.convolve(np.pad(self.voz, 6, "edge"), self.filtro, "valid")
         y = calma + self.montes[(n - self.paso) % self.VUELTA] * voz[:, None]
-        sx, sy = w / 2 + x * w * .78 / lejos, h * .40 + (h * .56 - y * h * .62) / lejos
+        sx, sy = w / 2 + self.x * (1.25 * w * .78 / lejos), h * .40 + (h * .56 - y * (h * .62)) / lejos
         luz = np.clip(1.25 / lejos - .12, 0, 1) * np.clip((self.FILAS - fila) / 14, 0, 1) * np.where(y > .16, 1, .62)
         return sx, sy, luz
 
-    def _sellos(self, e):
+    def _sellos(self, e, ancho):
         """Cada tamaño de punto ya dibujado en 16 posiciones dentro del píxel: después solo se copian."""
-        if e not in self.sellos:
+        if (e, ancho) not in self.sellos:
             radio = (1.45 / (1 + (np.arange(self.FILAS + 1) + .5) * .085) + .28) * e
             medio = (np.arange(4) + .5) / 4 - .5
             grupos, lados = [], np.maximum(1, np.floor(radio + .9)).astype(int)  # hasta dónde llega a pintar
-            for m in np.unique(lados):
+            borde = int(lados.max()) + 1
+            ancho_total = ancho + 2 * borde
+            for m in np.unique(lados)[::-1]:  # de adelante hacia atrás: cada tamaño son filas seguidas
                 dy, dx = (d.ravel() for d in np.mgrid[-m:m + 1, -m:m + 1])
                 filas = np.flatnonzero(lados == m)
                 lejos = np.sqrt((dy - medio[:, None, None]) ** 2 + (dx - medio[None, :, None]) ** 2)
                 tinta = np.clip(radio[filas][:, None, None, None] + .5 - lejos, 0, 1)
                 usa = tinta.max(axis=(0, 1, 2)) > .02
-                grupos.append((filas, tinta[..., usa].astype(np.float32), dy[usa], dx[usa]))
-            self.sellos = {e: (int(lados.max()) + 1, grupos)}
-        return self.sellos[e]
+                grupos.append((int(filas[0]), int(filas[-1]) + 1, tinta[..., usa].reshape(-1, usa.sum()),
+                               dy[usa] * ancho_total + dx[usa]))
+            self.sellos = {(e, ancho): (borde, grupos)}
+            total = sum((hasta - desde) * len(vecinos) for desde, hasta, _, vecinos in grupos) * self.COLUMNAS
+            self.donde, self.cuanto = np.empty(total, np.int64), np.empty(total)  # se usan en cada cuadro sin pedir memoria
+        return self.sellos[e, ancho]
 
     def paintEvent(self, _):
         """Todos los puntos juntos en una sola imagen: dibujarlos de a uno costaba mucho más."""
         e = self.devicePixelRatioF()
-        borde, grupos = self._sellos(e)
-        ancho, alto = math.ceil(self.width() * e) + 2 * borde, math.ceil((self.height() - self.pie) * e) + 2 * borde
+        ancho = math.ceil(self.width() * e)
+        borde, grupos = self._sellos(e, ancho)
+        ancho, alto = ancho + 2 * borde, math.ceil((self.height() - self.pie) * e) + 2 * borde
         sx, sy, luz = self._terreno()
         sx, sy = sx * e + borde - .5, sy * e + borde - .5
-        ve = (luz > .02) & (sx > borde) & (sx < ancho - borde - 1) & (sy > borde) & (sy < alto - borde - 1)
+        ve = ((luz > .02) & (sx > borde) & (sx < ancho - borde - 1) & (sy > borde) & (sy < alto - borde - 1)).ravel()
         if not ve.any():
             return  # la ventana todavía no tiene tamaño
-        donde, cuanto = [], []
-        for filas, tinta, dy, dx in grupos:
-            f, c = np.nonzero(ve[filas])
-            x, y = sx[filas[f], c], sy[filas[f], c]
-            ix, iy = np.rint(x).astype(np.int64), np.rint(y).astype(np.int64)
-            qx, qy = np.minimum((x - ix + .5) * 4, 3).astype(int), np.minimum((y - iy + .5) * 4, 3).astype(int)
-            donde.append(((iy * ancho + ix)[:, None] + (dy * ancho + dx)).ravel())
-            cuanto.append((tinta[f, qy, qx] * luz[filas[f], c][:, None].astype(np.float32)).ravel())
-        donde, cuanto = np.concatenate(donde), np.concatenate(cuanto)
+        x, y = ((d.ravel() * 4 + 2).astype(np.int64) for d in (sx, sy))  # en cuartos de píxel
+        sitio, luz = (y >> 2) * ancho + (x >> 2), luz.ravel()
+        cual = ((y & 3) << 2 | (x & 3)) + self.sello_de
+        hay = 0
+        for desde, hasta, tinta, vecinos in grupos:
+            i = np.flatnonzero(ve[desde * self.COLUMNAS:hasta * self.COLUMNAS]) + desde * self.COLUMNAS
+            antes, hay, forma = hay, hay + len(i) * len(vecinos), (len(i), len(vecinos))
+            np.add(sitio[i, None], vecinos, out=self.donde[antes:hay].reshape(forma))
+            brillo = self.cuanto[antes:hay].reshape(forma)
+            tinta.take(cual[i] - desde * 16, axis=0, out=brillo, mode="clip")
+            brillo *= luz[i, None]
+        donde, cuanto = self.donde[:hay], self.cuanto[:hay]
         arriba = int(donde.min()) // ancho  # solo la franja donde hay puntos
-        lienzo = np.bincount(donde - arriba * ancho, cuanto)
+        donde -= arriba * ancho
+        lienzo = np.bincount(donde, cuanto)
         filas = -(-len(lienzo) // ancho)
         if len(self.lienzo) < filas * ancho:
             self.lienzo = np.zeros(alto * ancho, np.uint32)
@@ -224,7 +282,7 @@ class Pastilla(QWidget):
                          | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.modo, self.texto, self.grabacion = "nada", "", None
+        self.modo, self.texto, self.grabacion, self.puntos = "nada", "", None, {}
         self.niveles = deque([0.0] * self.COLUMNAS, maxlen=self.COLUMNAS)
         self.reloj = QTimer(self, interval=33, timeout=self._cuadro)
         self.ocultar_en = QTimer(self, singleShot=True, timeout=self.ocultar)
@@ -273,9 +331,36 @@ class Pastilla(QWidget):
         self.fundido.setEndValue(0.0)
         self.fundido.start()
 
+    def _puntos(self, e):
+        """Los puntos ya dibujados para cada altura de la voz: después solo se copia el trozo de cada columna."""
+        if e not in self.puntos:
+            dibujos, alto = [], math.ceil(self.ALTO * e)
+            for altura in range(self.FILAS // 2 + 2):
+                dibujo = QPixmap(math.ceil(220 * e), alto)
+                dibujo.setDevicePixelRatio(e)
+                dibujo.fill(Qt.transparent)
+                p = QPainter(dibujo)
+                p.setRenderHint(QPainter.Antialiasing)
+                p.setPen(Qt.NoPen)
+                for f in range(self.FILAS):
+                    lejos = abs(f - self.FILAS // 2)
+                    p.setBrush(QColor(255, 255, 255, 255 if lejos < altura else 56))
+                    r = 1.9 if lejos < altura else 1.2
+                    for c in range(self.COLUMNAS):
+                        p.drawEllipse(QPointF(62 + c * 6, self.ALTO / 2 + (f - self.FILAS // 2) * 5.4), r, r)
+                p.end()
+                dibujos.append(dibujo)
+            cortes = [round((59 + c * 6) * e) for c in range(self.COLUMNAS + 1)]  # en píxeles enteros: se copia igual
+            trozos = [(QRectF(a / e, 0, (b - a) / e, alto / e), QRectF(a, 0, b - a, alto)) for a, b in zip(cortes, cortes[1:])]
+            self.puntos = {e: (dibujos, trozos)}
+        return self.puntos[e]
+
     def _cuadro(self):
         if not self.isVisible():
             self.reloj.stop()
+            return
+        if self.modo == "mensaje":
+            self.reloj.stop()  # un texto quieto no se vuelve a dibujar
             return
         if self.modo == "grabando" and self.grabacion:
             db = 20 * math.log10(max(self.grabacion.nivel, 1e-5))
@@ -300,14 +385,9 @@ class Pastilla(QWidget):
         for i, alto in enumerate((15, 11, 7, 3.2)):
             p.drawRoundedRect(QRectF(medio - 7.4 + i * 4.3, medio - alto / 2, 2.9, alto), 1.4, 1.4)
         if self.modo == "grabando":
-            for c, n in enumerate(self.niveles):
-                encendidos = n * self.FILAS / 2 + .5
-                for f in range(self.FILAS):
-                    lejos = abs(f - self.FILAS // 2)
-                    si = oyendo and lejos <= encendidos
-                    p.setBrush(QColor(255, 255, 255, 255 if si else 56))
-                    r = 1.9 if si else 1.2
-                    p.drawEllipse(QPointF(62 + c * 6, medio + (f - self.FILAS // 2) * 5.4), r, r)
+            dibujos, trozos = self._puntos(self.devicePixelRatioF())
+            for n, (donde, trozo) in zip(self.niveles, trozos):
+                p.drawPixmap(donde, dibujos[min(self.FILAS // 2 + 1, int(n * self.FILAS / 2 + 1.5)) if oyendo else 0], trozo)
             if self.texto:
                 p.setFont(letra(14))
                 p.setPen(BLANCO)

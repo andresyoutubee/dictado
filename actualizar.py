@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx
 from PySide6.QtCore import QObject, QTimer, Signal
 
-VERSION = "1.0.4"  # la única que hay que cambiar para publicar; la etiqueta de GitHub tiene que ser la misma
+VERSION = "1.0.5"  # la única que hay que cambiar para publicar; la etiqueta de GitHub tiene que ser la misma
 API = "https://api.github.com/repos/andresyoutubee/dictado/releases/latest"
 BAJADAS = "https://github.com/andresyoutubee/dictado/releases/download/"
 CARPETA = Path(tempfile.gettempdir()) / "dictado-actualizar"

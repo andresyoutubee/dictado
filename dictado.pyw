@@ -9,6 +9,7 @@ from collections import deque
 from datetime import datetime
 from pathlib import Path
 
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # numpy abre un hilo por núcleo y aquí no los usa
 import teclado
 
 if __name__ == "__main__" and "--mouse" in sys.argv:  # el proceso que cuida el botón del mouse no necesita nada más
@@ -40,6 +41,8 @@ class Motor(QObject):
     vacio = Signal()
     fallo_groq = Signal(str)
     cambio = Signal()
+    tecla_abajo = Signal()
+    empezo = Signal()
 
     def __init__(self, config, registro, pastilla):
         super().__init__()
@@ -53,11 +56,11 @@ class Motor(QObject):
         self.texto_listo.connect(self._con_texto)
         self.vacio.connect(lambda: self._cerrar_uno("No se oyó nada"))
         self.fallo_groq.connect(lambda e: self._cerrar_uno(e, 4500))
+        self.reloj = QTimer(self, interval=20, timeout=self._paso)  # solo anda mientras hace falta mirar la tecla
+        self.reloj.setTimerType(Qt.PreciseTimer)
+        self.tecla_abajo.connect(self.despertar)
         self.cambiar_tecla()
         threading.Thread(target=self._trabajar, daemon=True).start()
-        self.reloj = QTimer(self, interval=15, timeout=self._paso)
-        self.reloj.setTimerType(Qt.PreciseTimer)
-        self.reloj.start()
         self.cuidador = QTimer(self, interval=2000, timeout=self.cuidar_micro)
         self.cuidador.start()
 
@@ -85,7 +88,8 @@ class Motor(QObject):
             self.gatillo.cerrar()
         if self.pausado or self.eligiendo:  # la tecla queda libre para los demás programas
             return
-        self.gatillo = teclado.Gatillo(self.config["tecla"], self.config["al_apretar"] == "toque")
+        self.gatillo = teclado.Gatillo(self.config["tecla"], self.config["al_apretar"] == "toque", self.tecla_abajo.emit)
+        self.despertar()
         if self.gatillo.atajo and self.gatillo.atajo.ocupada:
             self.pastilla.mensaje(f"Otro programa ya usa {self.gatillo.nombre}", 5000)
 
@@ -114,16 +118,23 @@ class Motor(QObject):
         self.cuidar_micro()
 
     # -- grabar
+    def despertar(self):
+        if not self.reloj.isActive():
+            self.reloj.start(20)
+            self._paso()
+
     def _paso(self):
         if self.pausado or self.eligiendo:
+            self.reloj.stop()
             return
         orden = self.gatillo.paso()
         self.gatillo.cuidar_esc()
-        if self._ultimo_pegado and self.gatillo.tocaste_algo():
+        if self._ultimo_pegado and (self.gatillo.tocaste_algo() or time.monotonic() - self._ultimo_pegado[1] > 120):
             self._ultimo_pegado = None
         if orden == "empezar":
             self.grabacion = nucleo.Grabacion(self.config["microfono"], self.audio_listo.emit, self.fallo_micro.emit)
             self.pastilla.grabando(self.grabacion)
+            self.empezo.emit()
             self.groq.precalentar()
         elif orden == "libre":
             self.pastilla.manos_libres()
@@ -133,6 +144,11 @@ class Motor(QObject):
             self.pastilla.pensando()
         elif orden == "cancelar":
             self._cortar()
+        cada = self.gatillo.cada() or (30 if self._ultimo_pegado else 0)
+        if not cada:
+            self.reloj.stop()
+        elif cada != self.reloj.interval():
+            self.reloj.setInterval(cada)
 
     def _reposo(self):
         self.pastilla.pensando() if self.en_cola else self.pastilla.ocultar()
@@ -284,6 +300,7 @@ class Motor(QObject):
                 return
             teclado.ctrl_v()
             self._ultimo_pegado = (ventana, time.monotonic())
+            self.despertar()
             QTimer.singleShot(1500, devolver)  # con la PC cargada, el otro programa puede tardar en leerlo
 
         def devolver():

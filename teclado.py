@@ -37,6 +37,17 @@ def apretada(vk):
     return bool(user32.GetAsyncKeyState(vk) & 0x8000)
 
 
+class _UltimaEntrada(ctypes.Structure):
+    _fields_ = [("cbSize", w.UINT), ("dwTime", w.DWORD)]
+
+
+def hubo_entrada():
+    """Alguien tocó el teclado o el mouse en el último medio segundo. Preguntarlo no cuesta nada."""
+    entrada = _UltimaEntrada(ctypes.sizeof(_UltimaEntrada))
+    user32.GetLastInputInfo(ctypes.byref(entrada))
+    return (kernel32.GetTickCount() - entrada.dwTime) & 0xFFFFFFFF < 500
+
+
 def otras_apretadas():
     return {vk for vk in range(0x08, 0xFF) if vk not in _NO_CUENTAN and apretada(vk)}
 
@@ -202,8 +213,8 @@ def programa_delante():
 class Atajo:
     """Reserva la tecla en Windows: así no le llega al programa donde estás escribiendo."""
 
-    def __init__(self, con, vk):
-        self.con, self.vk = con, vk
+    def __init__(self, con, vk, avisar=lambda: None):
+        self.con, self.vk, self.avisar = con, vk, avisar
         self.piden = [v for v, m in ((0x11, CTRL), (0x12, ALT), (0x10, SHIFT)) if con & m]
         self.abajo, self.sostenida, self.ocupada, self.esc, self._fin = False, False, False, False, False
         self._listo = threading.Event()
@@ -237,12 +248,15 @@ class Atajo:
                 con_esc = not con_esc
                 user32.RegisterHotKey(None, 3, 0x4000, ESC) if con_esc else user32.UnregisterHotKey(None, 3)
             self._listo.set()
-            user32.MsgWaitForMultipleObjects(0, None, False, 300, 0x0088)
+            self._esperar()
             while user32.PeekMessageW(ctypes.byref(mensaje), None, 0, 0, 1):
                 if mensaje.message == 0x0312 and mensaje.wParam == 1:
                     self._mantener()
         for i in (1, 3):
             user32.UnregisterHotKey(None, i)
+
+    def _esperar(self):
+        user32.MsgWaitForMultipleObjects(0, None, False, 300, 0x0088)
 
     def _mantener(self):
         """Si sueltas Ctrl antes que Espacio, el espacio repetido tampoco se escribe."""
@@ -252,6 +266,7 @@ class Atajo:
         if self.con & ALT:  # sin otra tecla en medio, soltar Alt abre el menú del programa de delante
             enviar_teclas((0xE8, False), (0xE8, True))
         self.abajo, self.sostenida, minimo = True, True, time.monotonic() + 0.045
+        self.avisar()
         while time.monotonic() < minimo or (apretada(self.vk) and not self._fin):
             if time.monotonic() >= minimo and not all(map(apretada, self.piden)):
                 self.abajo = False
@@ -302,13 +317,20 @@ class AtajoMouse(Atajo):
     Lo cuida un proceso aparte: el mouse de todo Windows espera a quien lo vigila, y este está ocupado dibujando.
     """
 
-    def __init__(self, con, vk):
+    def __init__(self, con, vk, avisar=lambda: None):
         nombre = f"Local\\Dictado-{os.getpid()}-{time.monotonic_ns()}"
         self._senal = kernel32.CreateEventW(None, True, False, nombre)
         programa = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, sys.modules["__main__"].__file__]
         self._vigia = subprocess.Popen([*programa, "--mouse", str(con), str(vk), nombre, str(os.getpid())],
                                        creationflags=subprocess.CREATE_NO_WINDOW)
-        super().__init__(con, vk)
+        super().__init__(con, vk, avisar)
+
+    def _esperar(self):
+        if self.abajo:
+            self.avisar()
+            user32.MsgWaitForMultipleObjects(0, None, False, 30, 0x0088)
+        else:
+            user32.MsgWaitForMultipleObjects(1, ctypes.byref(w.HANDLE(self._senal)), False, 300, 0x0088)
 
     @property
     def abajo(self):
@@ -383,15 +405,17 @@ class Gatillo:
     """Mantener = habla mientras aprieta. Doble toque = manos libres hasta el próximo toque. Esc = cancelar.
     Con un_toque, el primero empieza y el siguiente termina, dure lo que dure cada uno.
 
-    paso() se llama cada pocos milisegundos y devuelve: empezar, terminar, cancelar, libre o None.
+    paso() devuelve: empezar, terminar, cancelar, libre o None. Hay que llamarlo cada() tantos milisegundos;
+    si cada() es 0, no hace falta hasta que avise que apretaste la tecla.
     """
     TOQUE = 0.35
     DOBLE = 0.40
 
-    def __init__(self, clave, un_toque=False):
+    def __init__(self, clave, un_toque=False, avisar=lambda: None):
         (self.con, self.vk), self.estado, self.un_toque = leer_tecla(clave), "quieto", un_toque
         self.nombre = nombre_tecla(self.con, self.vk)
-        self.atajo = None if self.vk == CTRL_DERECHO else (AtajoMouse if self.vk in MOUSE else Atajo)(self.con, self.vk)
+        self.atajo = None if self.vk == CTRL_DERECHO else (AtajoMouse if self.vk in MOUSE else Atajo)(
+            self.con, self.vk, avisar)
         self._desde, self._base, self._antes = 0.0, set(), self._abajo()
 
     def _abajo(self):
@@ -401,12 +425,17 @@ class Gatillo:
         if self.atajo:
             self.atajo.cerrar()
 
+    def cada(self):
+        return 20 if self.estado != "quieto" or self._antes else 0 if self.atajo else 30
+
     def cuidar_esc(self):
         if self.atajo and self.atajo.esc != (self.estado != "quieto"):
             self.atajo.reservar_esc(not self.atajo.esc)
 
     def tocaste_algo(self):
         """Un clic o una tecla que no es la de dictar: el cursor pudo cambiar de lugar."""
+        if not hubo_entrada():
+            return False
         piden = self.atajo.piden if self.atajo else []
         propias = {self.vk, *piden, *(v for p in piden for v in (0xA0 + (p - 0x10) * 2, 0xA1 + (p - 0x10) * 2))}
         if piden and not self.atajo.sostenida and not all(map(apretada, piden)):

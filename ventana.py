@@ -302,6 +302,7 @@ class Ventana(QWidget):
     def _portada(self, lema, pie=0):
         """El relieve de lado a lado, con el lema en el cielo y lo demás al pie."""
         portada = Relieve(lambda: self.motor.grabacion.nivel if self.motor.grabacion else 0.0, pie)
+        self.motor.empezo.connect(portada.despertar)
         t = QVBoxLayout(portada)
         t.setContentsMargins(30, 10, 30, 4)
         t.addWidget(etiqueta(lema, "lema"))
