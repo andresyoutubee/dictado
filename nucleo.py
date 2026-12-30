@@ -106,6 +106,14 @@ class Registro:
                     e.update(campos)
             _guardar_json(DATOS / "historial.json", self.entradas)
 
+    def borrar(self, id_):
+        with self.candado:
+            for e in self.entradas:
+                if e["id"] == id_ and e.get("pendiente"):
+                    (PENDIENTES / e["pendiente"]).unlink(missing_ok=True)
+            self.entradas = [e for e in self.entradas if e["id"] != id_]
+            _guardar_json(DATOS / "historial.json", self.entradas)
+
     def vaciar(self):
         with self.candado:
             self.entradas = [e for e in self.entradas if e.get("pendiente")]

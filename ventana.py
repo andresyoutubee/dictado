@@ -1,6 +1,7 @@
 """La ventana de Dictado: bienvenida, dictados y ajustes."""
 import sys
 import threading
+import time
 import winreg
 from datetime import datetime
 from pathlib import Path
@@ -160,7 +161,7 @@ class Fila(QFrame):
     def __init__(self, entrada, motor):
         super().__init__()
         self.setObjectName("fila")
-        self.entrada, self.viendo_crudo = entrada, False
+        self.entrada, self.motor, self.viendo_crudo, self.preguntado = entrada, motor, False, 0.0
         caja = QVBoxLayout(self)
         caja.setContentsMargins(18, 13, 12, 9)
         caja.setSpacing(5)
@@ -185,6 +186,9 @@ class Fila(QFrame):
                 pie.addWidget(self.ver)
             self.copiar = boton("Copiar", "chico", self._copiar)
             pie.addWidget(self.copiar)
+        self.borrar = boton("Borrar", "chico", self._borrar)
+        self.borrar.setEnabled(entrada["id"] not in motor.reintentando)
+        pie.addWidget(self.borrar)
         caja.addLayout(pie)
 
     def _alternar(self):
@@ -196,6 +200,21 @@ class Fila(QFrame):
         QGuiApplication.clipboard().setText(self.cuerpo.text())
         self.copiar.setText("Copiado")
         QTimer.singleShot(1400, self.copiar, lambda: self.copiar.setText("Copiar"))
+
+    def _borrar(self):
+        """El primer clic pregunta y el segundo borra. Un doble clic sin querer no alcanza."""
+        ahora = time.monotonic()
+        if not self.preguntado:
+            self.preguntado = ahora
+            self.borrar.setText("Sí, borrar")
+            QTimer.singleShot(3000, self.borrar, self._no_borrar)
+        elif ahora - self.preguntado > 0.5 and self.entrada["id"] not in self.motor.reintentando:
+            self.motor.registro.borrar(self.entrada["id"])
+            QTimer.singleShot(0, self.motor.cambio.emit)  # la lista se rehace cuando este clic ya terminó
+
+    def _no_borrar(self):
+        self.preguntado = 0.0
+        self.borrar.setText("Borrar")
 
 
 class Ventana(QWidget):
