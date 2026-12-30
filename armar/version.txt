@@ -1,9 +1,9 @@
 VSVersionInfo(
-  ffi=FixedFileInfo(filevers=(1, 0, 0, 0), prodvers=(1, 0, 0, 0), mask=0x3F, flags=0x0, OS=0x40004, fileType=0x1),
+  ffi=FixedFileInfo(filevers=(1, 0, 1, 0), prodvers=(1, 0, 1, 0), mask=0x3F, flags=0x0, OS=0x40004, fileType=0x1),
   kids=[
     StringFileInfo([StringTable("0C0A04B0", [
       StringStruct("CompanyName", "Andresito"), StringStruct("FileDescription", "Dictado"),
-      StringStruct("FileVersion", "1.0.0"), StringStruct("InternalName", "Dictado"),
+      StringStruct("FileVersion", "1.0.1"), StringStruct("InternalName", "Dictado"),
       StringStruct("OriginalFilename", "Dictado.exe"), StringStruct("ProductName", "Dictado"),
-      StringStruct("ProductVersion", "1.0.0")])]),
+      StringStruct("ProductVersion", "1.0.1")])]),
     VarFileInfo([VarStruct("Translation", [0x0C0A, 1200])])])

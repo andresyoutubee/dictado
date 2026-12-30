@@ -8,16 +8,17 @@ user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 
-ESPACIO = 0x20
-TECLAS = {
-    "ctrl_espacio": (ESPACIO, "Ctrl + Espacio"),
-    "ctrl_der": (0xA3, "Ctrl derecho"),
-    "f8": (0x77, "F8"),
-    "f9": (0x78, "F9"),
-    "pausa": (0x13, "Pausa"),
-}
+ESPACIO, CTRL_DERECHO = 0x20, 0xA3
+ALT, CTRL, SHIFT = 1, 2, 4  # los números que usa Windows para las combinaciones
+_CONOCIDAS = {"ctrl_espacio": (CTRL, ESPACIO), "ctrl_der": (0, CTRL_DERECHO), "f8": (0, 0x77), "f9": (0, 0x78),
+              "pausa": (0, 0x13)}
+_NOMBRES = {0x08: "Retroceso", 0x09: "Tab", 0x0D: "Enter", 0x13: "Pausa", 0x20: "Espacio", 0x21: "Re Pág",
+            0x22: "Av Pág", 0x23: "Fin", 0x24: "Inicio", 0x25: "Flecha izquierda", 0x26: "Flecha arriba",
+            0x27: "Flecha derecha", 0x28: "Flecha abajo", 0x2D: "Insert", 0x2E: "Supr", 0x91: "Bloq Despl",
+            0xA3: "Ctrl derecho", 0x6A: "Num *", 0x6B: "Num +", 0x6D: "Num -", 0x6E: "Num .", 0x6F: "Num /"}
+_SOLAS = {0x13, 0x2D, 0x91, CTRL_DERECHO, *range(0x70, 0x88), *range(0xA6, 0xB8)}  # no sirven para escribir
 ESC = 0x1B
-JUEGOS = {"cod.exe"}  # con uno de estos delante, Ctrl + Espacio es del juego
+JUEGOS = {"cod.exe"}  # con uno de estos delante, la tecla es del juego
 _MODIFICADORES = (0x10, 0x11, 0x12, 0x5B, 0x5C)  # Shift, Ctrl, Alt, Windows
 _NO_CUENTAN = {0x01, 0x02, 0x04, 0x05, 0x06, 0x11, 0xA2, 0xA3}
 
@@ -31,6 +32,47 @@ def apretada(vk):
 
 def otras_apretadas():
     return {vk for vk in range(0x08, 0xFF) if vk not in _NO_CUENTAN and apretada(vk)}
+
+
+# ---------------------------------------------------------------- qué tecla es
+
+def leer_tecla(clave):
+    """De lo guardado en los ajustes («ctrl_espacio», «0+117») a (combinación, tecla)."""
+    if clave in _CONOCIDAS:
+        return _CONOCIDAS[clave]
+    try:
+        con, vk = map(int, clave.split("+"))
+        if not por_que_no(con, vk):
+            return con, vk
+    except (AttributeError, ValueError):
+        pass
+    return _CONOCIDAS["ctrl_espacio"]
+
+
+def nombre_tecla(con, vk):
+    if vk in _NOMBRES:
+        nombre = _NOMBRES[vk]
+    elif 0x70 <= vk <= 0x87:
+        nombre = f"F{vk - 0x6F}"
+    elif 0x60 <= vk <= 0x69:
+        nombre = f"Num {vk - 0x60}"
+    else:
+        letra = user32.MapVirtualKeyW(vk, 2) & 0xFFFF
+        nombre = chr(letra).upper() if letra > 32 else f"Tecla {vk}"
+    return " + ".join([n for n, m in (("Ctrl", CTRL), ("Alt", ALT), ("Shift", SHIFT)) if con & m] + [nombre])
+
+
+def por_que_no(con, vk):
+    """Por qué no se puede dictar con esa tecla, o nada si se puede."""
+    if not 0x08 <= vk < 0xFF or con & ~7:
+        return "Esa tecla no se puede usar. Elige otra."
+    if vk == 0x7B and not con:
+        return "Windows se guarda F12. Elige otra."
+    if vk not in _SOLAS and not con & (CTRL | ALT):
+        return "Esa la necesitas para escribir. Combínala con Ctrl o Alt."
+    if (con == CTRL and vk in b"ACVXZ") or (con & ALT and vk in (0x09, 0x73)) or vk == ESC:
+        return f"{nombre_tecla(con, vk)} ya tiene otro uso. Elige otra."
+    return ""
 
 
 def ventana_delante():
@@ -118,7 +160,7 @@ def ventana_de_administrador():
     return negado
 
 
-# ---------------------------------------------------------------- Ctrl + Espacio
+# ---------------------------------------------------------------- reservar la tecla
 
 user32.MsgWaitForMultipleObjects.argtypes = [w.DWORD, ctypes.c_void_p, w.BOOL, w.DWORD, w.DWORD]
 user32.RegisterHotKey.argtypes = [w.HWND, ctypes.c_int, w.UINT, w.UINT]
@@ -140,10 +182,12 @@ def programa_delante():
     return ruta.value.rsplit("\\", 1)[-1].lower()
 
 
-class CtrlEspacio:
-    """Reserva Ctrl + Espacio en Windows: así no le llega al programa donde estás escribiendo."""
+class Atajo:
+    """Reserva la tecla en Windows: así no le llega al programa donde estás escribiendo."""
 
-    def __init__(self):
+    def __init__(self, con, vk):
+        self.con, self.vk = con, vk
+        self.piden = [v for v, m in ((0x11, CTRL), (0x12, ALT), (0x10, SHIFT)) if con & m]
         self.abajo, self.sostenida, self.ocupada, self.esc, self._fin = False, False, False, False, False
         self._listo = threading.Event()
         self._hilo = threading.Thread(target=self._escuchar, daemon=True)
@@ -167,7 +211,7 @@ class CtrlEspacio:
                 user32.UnregisterHotKey(None, 1)
                 puesta = False
             elif not puesta and not jugando:
-                puesta = bool(user32.RegisterHotKey(None, 1, 0x4002, ESPACIO))  # Ctrl, sin repetir
+                puesta = bool(user32.RegisterHotKey(None, 1, 0x4000 | self.con, self.vk))  # sin repetir
                 self.ocupada = not puesta
             if con_esc != (self.esc and not jugando):
                 con_esc = not con_esc
@@ -182,14 +226,19 @@ class CtrlEspacio:
 
     def _mantener(self):
         """Si sueltas Ctrl antes que Espacio, el espacio repetido tampoco se escribe."""
-        user32.RegisterHotKey(None, 2, 0, ESPACIO)
+        restos = [m for m in range(self.con) if m & self.con == m]
+        for m in restos:
+            user32.RegisterHotKey(None, 10 + m, m, self.vk)
+        if self.con & ALT:  # sin otra tecla en medio, soltar Alt abre el menú del programa de delante
+            enviar_teclas((0xE8, False), (0xE8, True))
         self.abajo, self.sostenida, minimo = True, True, time.monotonic() + 0.045
-        while time.monotonic() < minimo or (apretada(ESPACIO) and not self._fin):
-            if time.monotonic() >= minimo and not apretada(0x11):
+        while time.monotonic() < minimo or (apretada(self.vk) and not self._fin):
+            if time.monotonic() >= minimo and not all(map(apretada, self.piden)):
                 self.abajo = False
             time.sleep(0.008)
         self.abajo = self.sostenida = False
-        user32.UnregisterHotKey(None, 2)
+        for m in restos:
+            user32.UnregisterHotKey(None, 10 + m)
         mensaje = w.MSG()  # los avisos que se juntaron mientras seguía apretada no son toques nuevos
         while user32.PeekMessageW(ctypes.byref(mensaje), None, 0x0312, 0x0312, 1):
             pass
@@ -206,8 +255,9 @@ class Gatillo:
     DOBLE = 0.40
 
     def __init__(self, clave):
-        self.vk, self.estado = TECLAS.get(clave, TECLAS["ctrl_espacio"])[0], "quieto"
-        self.atajo = CtrlEspacio() if self.vk == ESPACIO else None
+        (self.con, self.vk), self.estado = leer_tecla(clave), "quieto"
+        self.nombre = nombre_tecla(self.con, self.vk)
+        self.atajo = Atajo(self.con, self.vk) if self.vk != CTRL_DERECHO else None
         self._desde, self._base, self._antes = 0.0, set(), self._abajo()
 
     def _abajo(self):
@@ -223,8 +273,9 @@ class Gatillo:
 
     def tocaste_algo(self):
         """Un clic o una tecla que no es la de dictar: el cursor pudo cambiar de lugar."""
-        propias = {self.vk}
-        if self.atajo and not self.atajo.sostenida and not apretada(0x11):
+        piden = self.atajo.piden if self.atajo else []
+        propias = {self.vk, *piden, *(v for p in piden for v in (0xA0 + (p - 0x10) * 2, 0xA1 + (p - 0x10) * 2))}
+        if piden and not self.atajo.sostenida and not all(map(apretada, piden)):
             propias = set()  # un espacio escrito a mano
         return any(map(apretada, (0x01, 0x02, 0x04))) or bool(otras_apretadas() - propias)
 
@@ -245,7 +296,7 @@ class Gatillo:
             return "cancelar"
 
         if self.estado == "apretada":
-            if self.vk == 0xA3 and otras_apretadas() - self._base:  # era un atajo: Ctrl + algo
+            if self.vk == CTRL_DERECHO and otras_apretadas() - self._base:  # era un atajo: Ctrl + algo
                 self.estado = "quieto"
                 return "cancelar"
             if sube:

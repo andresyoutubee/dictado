@@ -2,7 +2,7 @@
 [Setup]
 AppId={{7C1D2E64-5B0B-4E0B-9C39-5D1C7A0DC7A1}
 AppName=Dictado
-AppVersion=1.0.0
+AppVersion=1.0.1
 AppVerName=Dictado
 AppPublisher=Andresito
 AppPublisherURL=https://x.com/andresyoutubee
@@ -44,9 +44,6 @@ Name: "{autodesktop}\Dictado"; Filename: "{app}\Dictado.exe"; AppUserModelID: "D
 [Run]
 Filename: "{app}\Dictado.exe"; Description: "Abrir Dictado"; Flags: nowait postinstall skipifsilent
 
-[Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "Dictado"; Flags: uninsdeletevalue dontcreatekey
-
 [Code]
 procedure Cerrar;
 var r: Integer;
@@ -63,9 +60,15 @@ begin
 end;
 
 procedure CurUninstallStepChanged(Paso: TUninstallStep);
-var datos: String;
+var datos, inicio: String;
 begin
-  if Paso = usUninstall then Cerrar;
+  if Paso = usUninstall then begin
+    Cerrar;
+    { El arranque con Windows se quita solo si es el de esta copia }
+    if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Dictado', inicio) then
+      if Pos(Lowercase(ExpandConstant('{app}\')), Lowercase(inicio)) > 0 then
+        RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Dictado');
+  end;
   datos := ExpandConstant('{localappdata}\Dictado');
   if (Paso = usPostUninstall) and DirExists(datos) then
     if SuppressibleMsgBox('¿Borrar también tus dictados guardados, tus ajustes y tu clave de Groq?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then

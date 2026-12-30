@@ -38,7 +38,7 @@ class Motor(QObject):
         super().__init__()
         self.config, self.registro, self.pastilla = config, registro, pastilla
         self.groq = nucleo.Groq(config, registro)
-        self.grabacion, self.pausado, self.en_cola, self.gatillo = None, False, 0, None
+        self.grabacion, self.pausado, self.eligiendo, self.en_cola, self.gatillo = None, False, False, 0, None
         self.cola, self.por_pegar = queue.Queue(), deque()
         self._pegando, self._ultimo_pegado, self.reintentando = False, None, set()
         self.audio_listo.connect(self._encolar)
@@ -76,11 +76,27 @@ class Motor(QObject):
         self._cortar()  # la tecla que la iba a terminar ya no existe
         if self.gatillo:
             self.gatillo.cerrar()
-        if self.pausado:  # en pausa la tecla queda libre para los demás programas
+        if self.pausado or self.eligiendo:  # la tecla queda libre para los demás programas
             return
         self.gatillo = teclado.Gatillo(self.config["tecla"])
         if self.gatillo.atajo and self.gatillo.atajo.ocupada:
-            self.pastilla.mensaje("Otro programa ya usa Ctrl + Espacio", 5000)
+            self.pastilla.mensaje(f"Otro programa ya usa {self.gatillo.nombre}", 5000)
+
+    def elegir_tecla(self, clave):
+        """Falso si otro programa ya la tiene reservada: en ese caso queda la de antes."""
+        antes, self.eligiendo = self.config["tecla"], False
+        self.config.poner("tecla", clave)
+        self.cambiar_tecla()
+        if self.pausado or not (self.gatillo.atajo and self.gatillo.atajo.ocupada):
+            return True
+        self.config.poner("tecla", antes)
+        self.cambiar_tecla()
+        return False
+
+    def esperar_tecla(self, si):
+        """Mientras eliges otra tecla, la actual no dicta."""
+        self.eligiendo = si
+        self.cambiar_tecla()
 
     def pausar(self, si):
         self.pausado = si
@@ -89,7 +105,7 @@ class Motor(QObject):
 
     # -- grabar
     def _paso(self):
-        if self.pausado:
+        if self.pausado or self.eligiendo:
             return
         orden = self.gatillo.paso()
         self.gatillo.cuidar_esc()

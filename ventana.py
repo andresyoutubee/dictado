@@ -5,7 +5,7 @@ import winreg
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy,
@@ -44,6 +44,96 @@ def dolares(v):
 
 def cuenta(n, uno, varios):
     return f"{n:,}".replace(",", ".") + " " + (uno if n == 1 else varios)
+
+
+class BotonTecla(QPushButton):
+    """Lo aprietas, tocas la tecla que quieres y queda elegida."""
+    aviso = Signal(str)
+    elegida = Signal()
+    CON = ((Qt.ControlModifier, teclado.CTRL), (Qt.AltModifier, teclado.ALT), (Qt.ShiftModifier, teclado.SHIFT))
+    SUELTAS = {Qt.Key_Control: "Ctrl", Qt.Key_Alt: "Alt", Qt.Key_Shift: "Shift", Qt.Key_AltGr: "Alt", Qt.Key_Meta: ""}
+
+    def __init__(self, motor):
+        super().__init__()
+        self.motor, self.esperando, self.lista, self.ctrl_der = motor, False, None, False
+        self.setObjectName("elegirTecla")
+        self.setCursor(Qt.PointingHandCursor)
+        self.clicked.connect(lambda: self._terminar() if self.esperando else self._esperar())
+        self.poner_nombre()
+
+    def poner_nombre(self):
+        self.setText(teclado.nombre_tecla(*teclado.leer_tecla(self.motor.config["tecla"])))
+
+    def _esperar(self):
+        self.esperando, self.lista, self.ctrl_der = True, None, False
+        self.motor.esperar_tecla(True)
+        self.setText("Aprieta la tecla…")
+        self.aviso.emit("Esc para dejar la de antes.")
+        self.grabKeyboard()
+
+    def _terminar(self, clave=None):
+        if not self.esperando:
+            return
+        self.esperando = False
+        self.releaseKeyboard()
+        aviso = ""
+        if clave is None:
+            self.motor.esperar_tecla(False)
+        elif not self.motor.elegir_tecla(clave):
+            aviso = f"Otro programa ya usa {teclado.nombre_tecla(*teclado.leer_tecla(clave))}. Elige otra."
+        self.poner_nombre()
+        self.aviso.emit(aviso)
+        self.elegida.emit()
+
+    def event(self, e):
+        if self.esperando and e.type() == QEvent.ShortcutOverride:
+            e.accept()  # Tab, las flechas y los atajos también se pueden elegir
+            return True
+        if self.esperando and e.type() == QEvent.KeyPress:
+            self.keyPressEvent(e)
+            return True
+        return super().event(e)
+
+    def keyPressEvent(self, e):
+        if not self.esperando:
+            return super().keyPressEvent(e)
+        e.accept()
+        if e.isAutoRepeat() or self.lista:
+            return
+        con = sum(m for q, m in self.CON if e.modifiers() & q)
+        if e.key() in self.SUELTAS:
+            self.ctrl_der = (e.key() == Qt.Key_Control and not con & ~teclado.CTRL
+                             and teclado.apretada(teclado.CTRL_DERECHO))
+            return
+        self.ctrl_der = False
+        vk = e.nativeVirtualKey()
+        if vk == teclado.ESC and not con:
+            return self._terminar()
+        problema = teclado.por_que_no(con, vk)
+        if problema:
+            return self.aviso.emit(problema)
+        self.lista = f"{con}+{vk}"
+        self.setText(teclado.nombre_tecla(con, vk))
+        QTimer.singleShot(1500, lambda lista=self.lista: self.lista == lista and self._terminar(lista))
+
+    def keyReleaseEvent(self, e):
+        if not self.esperando:
+            return super().keyReleaseEvent(e)
+        e.accept()
+        if e.isAutoRepeat():
+            return
+        if self.lista:  # recién al soltarla: si no, empezaría a dictar en ese momento
+            self._terminar(self.lista)
+        elif self.ctrl_der and e.key() == Qt.Key_Control:
+            self._terminar("ctrl_der")
+
+    def focusOutEvent(self, e):
+        super().focusOutEvent(e)
+        self._terminar()
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        self._terminar()
 
 
 class Fila(QFrame):
@@ -242,7 +332,7 @@ class Ventana(QWidget):
         self.cifras.setText("Este mes: " + ", ".join((cuenta(mes["dictados"], "dictado", "dictados"),
                                                       cuenta(mes["palabras"], "palabra", "palabras"),
                                                       dolares(mes["usd"]))))
-        self.tecla.setText(teclado.TECLAS.get(self.config["tecla"], teclado.TECLAS["ctrl_espacio"])[1])
+        self.tecla.setText(teclado.nombre_tecla(*teclado.leer_tecla(self.config["tecla"])))
         if not self.isVisible():
             return
         lista = QWidget(objectName="lista")
@@ -299,9 +389,17 @@ class Ventana(QWidget):
             c.activated.connect(lambda: (self.config.poner(clave, c.currentData()), despues and despues()))
             return c
 
-        poner("Tecla para dictar", None,
-              lista([(k, v[1]) for k, v in teclado.TECLAS.items()], "tecla",
-                    lambda: (self.motor.cambiar_tecla(), self.refrescar())))
+        tecla, aviso = BotonTecla(self.motor), etiqueta("", "suave", True)
+        tecla.aviso.connect(lambda t: (aviso.setText(t), aviso.setVisible(bool(t))))
+        tecla.elegida.connect(self.refrescar)
+        aviso.hide()
+        campo = QWidget()
+        c = QVBoxLayout(campo)
+        c.setContentsMargins(0, 0, 0, 0)
+        c.setSpacing(6)
+        c.addWidget(tecla)
+        c.addWidget(aviso)
+        poner("Tecla para dictar", "Aprieta el botón y después la tecla que quieras: F6, Ctrl + Alt + D…", campo)
         self.micros = lista([("", "El que usa Windows")], "microfono", self.motor.cambiar_micro)
         self._listar_micros()
         poner("Micrófono", None, self.micros)

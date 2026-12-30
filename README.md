@@ -21,7 +21,7 @@ Necesitas Windows 10 u 11 de 64 bits y un micrófono.
 | Cancelar | Esc |
 | Abrir la ventana | El ícono azul junto al reloj |
 
-En **Ajustes** puedes cambiar la tecla, el micrófono y el idioma, y anotar nombres o marcas que suele oír mal.
+La tecla la eliges tú: en **Ajustes**, aprieta el botón de la tecla y toca la que quieras, por ejemplo F6. Ahí también puedes cambiar el micrófono y el idioma, y anotar nombres o marcas que suele oír mal.
 
 ## Tu voz y tus datos
 

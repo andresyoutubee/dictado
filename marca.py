@@ -93,20 +93,30 @@ def triangulo(x, y, r):
 
 class Relieve(QWidget):
     """Un terreno de puntos en perspectiva: lo que dices entra por delante como una montaña y se aleja."""
-    COLUMNAS, FILAS = 96, 27
+    COLUMNAS, FILAS, VUELTA = 130, 52, 208
 
     def __init__(self, nivel=lambda: 0.0, pie=0):
         super().__init__()
         self.pie = pie  # alto reservado abajo para el texto: ahí no hay puntos
         self.nivel, self.t, self.antes, self.quieto = nivel, 0.0, time.monotonic(), sin_animaciones()
-        azar = np.random.default_rng(11)
         self.x = np.linspace(-1, 1, self.COLUMNAS)
-        self.voz, self.avance, self.puntos = np.zeros(self.FILAS + 1), 0.0, {}
-        # cada renglón de voz tiene su propia silueta, más alta al centro
-        crudo = azar.uniform(0, 1, (self.FILAS + 1, self.COLUMNAS))
-        filtro = np.hanning(9) / np.hanning(9).sum()
-        self.siluetas = np.array([np.convolve(f, filtro, "same") for f in crudo]) ** 1.6 * np.exp(-(self.x / .42) ** 2) * 2.4
+        self.voz, self.avance, self.paso, self.sellos = np.zeros(self.FILAS + 1), 0.0, 0, {}
+        self.lienzo = np.zeros(0, np.uint32)
+        self.montes = self._montes()
         self.reloj = QTimer(self, interval=40, timeout=self._cuadro)
+
+    def _montes(self):
+        """Montañas con forma: cada punto se parece a sus vecinos. El terreno da la vuelta y no se nota dónde empieza."""
+        z = np.random.default_rng(21).normal(size=(self.VUELTA, self.COLUMNAS + 80))
+        for eje, ancho in ((0, 19), (1, 27)):
+            filtro = np.zeros(z.shape[eje])
+            filtro[:ancho] = np.hanning(ancho)
+            onda = np.fft.rfft(filtro / filtro.sum())
+            z = np.fft.irfft(np.fft.rfft(z, axis=eje) * (onda[:, None] if eje == 0 else onda), z.shape[eje], axis=eje)
+        z = z[:, 40:40 + self.COLUMNAS]
+        z = np.clip((z - z.min()) / (z.max() - z.min()), 0, 1) ** 1.7
+        centro = .2 + .12 * np.sin(np.arange(self.VUELTA) * 2 * np.pi * 3 / self.VUELTA)[:, None]
+        return z * np.exp(-((self.x - centro) / .46) ** 2) * 1.5
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -127,58 +137,79 @@ class Relieve(QWidget):
         self.t += paso
         self.reloj.setInterval(40 if n or self.voz.max() > .02 else 66)  # en calma, menos cuadros
         alto = min(1.0, max(0.0, (20 * math.log10(max(n, 1e-5)) + 50) / 34)) if n else 0.0
-        self.voz[0] += (alto - self.voz[0]) * .5
-        self.avance += paso * 9
+        self.voz[0] += (alto - self.voz[0]) * .4
+        self.avance += paso * 18
         while self.avance >= 1:
             self.avance -= 1
+            self.paso += 1
             self.voz = np.concatenate([self.voz[:1], self.voz[:-1]])
-            self.siluetas = np.roll(self.siluetas, 1, axis=0)
         self.update()
 
-    def paintEvent(self, _):
+    def _terreno(self):
+        """Dónde cae cada punto, cuánto brilla y qué tamaño tiene, de adelante hacia atrás."""
         w, h = self.width(), self.height() - self.pie
-        fila = np.arange(self.FILAS + 1)[:, None] + self.avance
-        lejos = 1 + fila * .165
-        x = self.x[None, :] * 1.25
-        calma = np.sin(x * 5 + self.t * .8 + fila * .22) * .055 + np.sin(x * 11 - self.t * 1.1 + fila * .4) * .025
-        y = calma + self.siluetas * self.voz[:, None]
+        n = np.arange(self.FILAS + 1)
+        fila = n[:, None] + self.avance
+        lejos = 1 + fila * .085
+        x = self.x * 1.25
+        calma = np.sin(x * 5 + self.t * .8 + fila * .115) * .055 + np.sin(x * 11 - self.t * 1.1 + fila * .2) * .025
+        filtro = np.hanning(13)
+        voz = np.convolve(np.pad(self.voz, 6, "edge"), filtro / filtro.sum(), "valid")
+        y = calma + self.montes[(n - self.paso) % self.VUELTA] * voz[:, None]
         sx, sy = w / 2 + x * w * .78 / lejos, h * .40 + (h * .56 - y * h * .62) / lejos
-        luz = np.clip(1.25 / lejos - .12, 0, 1) * np.clip((self.FILAS - fila) / 7, 0, 1)
-        p, escala = QPainter(self), self.devicePixelRatioF()
-        for i in range(self.FILAS, -1, -1):
-            en = (sx[i] > -3) & (sx[i] < w + 3)
-            alta = y[i] > .16
-            cerca, ancho = lejos[i, 0] < 2.2, float(4.1 / lejos[i, 0] + .7)
-            for grupo, brillo in ((en & ~alta, .62), (en & alta, 1.0)):
-                fuerza = int(255 * luz[i, 0] * brillo)
-                if fuerza <= 5 or not grupo.any():
-                    continue
-                if cerca:
-                    punto, m = self._punto(ancho, escala)
-                    p.setOpacity(fuerza / 255)
-                    for a, b in zip(sx[i, grupo].tolist(), sy[i, grupo].tolist()):
-                        p.drawPixmap(QPointF(a - m, b - m), punto)
-                    p.setOpacity(1)
-                else:  # de lejos mide 2 píxeles: cuadrado se ve igual y cuesta mucho menos
-                    p.setPen(QPen(QColor(255, 255, 255, fuerza), ancho, Qt.SolidLine, Qt.SquareCap))
-                    p.drawPointsNp(sx[i, grupo], sy[i, grupo])
+        luz = np.clip(1.25 / lejos - .12, 0, 1) * np.clip((self.FILAS - fila) / 14, 0, 1) * np.where(y > .16, 1, .62)
+        return sx, sy, luz
 
-    def _punto(self, ancho, escala):
-        """Un círculo ya dibujado para cada tamaño: copiarlo cuesta mucho menos que trazarlo."""
-        clave = (round(ancho * 4), escala)
-        if clave not in self.puntos:
-            lado = math.ceil(ancho) + 2
-            pix = QPixmap(math.ceil(lado * escala), math.ceil(lado * escala))
-            pix.setDevicePixelRatio(escala)
-            pix.fill(Qt.transparent)
-            p = QPainter(pix)
-            p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(Qt.NoPen)
-            p.setBrush(BLANCO)
-            p.drawEllipse(QPointF(lado / 2, lado / 2), clave[0] / 8, clave[0] / 8)
-            p.end()
-            self.puntos[clave] = (pix, lado / 2)
-        return self.puntos[clave]
+    def _sellos(self, e):
+        """Cada tamaño de punto ya dibujado en 16 posiciones dentro del píxel: después solo se copian."""
+        if e not in self.sellos:
+            radio = (1.45 / (1 + (np.arange(self.FILAS + 1) + .5) * .085) + .28) * e
+            medio = (np.arange(4) + .5) / 4 - .5
+            grupos, lados = [], np.maximum(1, np.floor(radio + .9)).astype(int)  # hasta dónde llega a pintar
+            for m in np.unique(lados):
+                dy, dx = (d.ravel() for d in np.mgrid[-m:m + 1, -m:m + 1])
+                filas = np.flatnonzero(lados == m)
+                lejos = np.sqrt((dy - medio[:, None, None]) ** 2 + (dx - medio[None, :, None]) ** 2)
+                tinta = np.clip(radio[filas][:, None, None, None] + .5 - lejos, 0, 1)
+                usa = tinta.max(axis=(0, 1, 2)) > .02
+                grupos.append((filas, tinta[..., usa].astype(np.float32), dy[usa], dx[usa]))
+            self.sellos = {e: (int(lados.max()) + 1, grupos)}
+        return self.sellos[e]
+
+    def paintEvent(self, _):
+        """Todos los puntos juntos en una sola imagen: dibujarlos de a uno costaba mucho más."""
+        e = self.devicePixelRatioF()
+        borde, grupos = self._sellos(e)
+        ancho, alto = math.ceil(self.width() * e) + 2 * borde, math.ceil((self.height() - self.pie) * e) + 2 * borde
+        sx, sy, luz = self._terreno()
+        sx, sy = sx * e + borde - .5, sy * e + borde - .5
+        ve = (luz > .02) & (sx > borde) & (sx < ancho - borde - 1) & (sy > borde) & (sy < alto - borde - 1)
+        if not ve.any():
+            return  # la ventana todavía no tiene tamaño
+        donde, cuanto = [], []
+        for filas, tinta, dy, dx in grupos:
+            f, c = np.nonzero(ve[filas])
+            x, y = sx[filas[f], c], sy[filas[f], c]
+            ix, iy = np.rint(x).astype(np.int64), np.rint(y).astype(np.int64)
+            qx, qy = np.minimum((x - ix + .5) * 4, 3).astype(int), np.minimum((y - iy + .5) * 4, 3).astype(int)
+            donde.append(((iy * ancho + ix)[:, None] + (dy * ancho + dx)).ravel())
+            cuanto.append((tinta[f, qy, qx] * luz[filas[f], c][:, None].astype(np.float32)).ravel())
+        donde, cuanto = np.concatenate(donde), np.concatenate(cuanto)
+        arriba = int(donde.min()) // ancho  # solo la franja donde hay puntos
+        lienzo = np.bincount(donde - arriba * ancho, cuanto)
+        filas = -(-len(lienzo) // ancho)
+        if len(self.lienzo) < filas * ancho:
+            self.lienzo = np.zeros(alto * ancho, np.uint32)
+        blanco = self.lienzo[:filas * ancho]
+        blanco[len(lienzo):] = 0
+        np.multiply(np.minimum(lienzo, 1, out=lienzo), 255.0, out=lienzo)
+        blanco[:len(lienzo)] = lienzo
+        blanco *= 0x01010101
+        img = QImage(blanco.data, ancho, filas, ancho * 4, QImage.Format_ARGB32_Premultiplied)
+        img.setDevicePixelRatio(e)
+        p = QPainter(self)
+        p.drawImage(QPointF(-borde / e, (arriba - borde) / e), img)
+        p.end()
 
 
 # ---------------------------------------------------------------- pastilla flotante
