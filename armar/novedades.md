@@ -1,6 +1,8 @@
-**Más liviano:** mientras no lo usas, Dictado casi no gasta procesador. El relieve se mueve cuando hablas o abres la ventana, y después descansa.
+**Más preciso:** Dictado ahora sube el audio con más calidad y te oye con dos modelos a la vez; el corrector elige lo que tiene sentido. Se nota sobre todo si hablas lejos del micrófono o con ruido.
 
-**Desde la 1.0.4:** cada dictado de la lista tiene su botón **Borrar**. El primer clic pregunta y el segundo borra.
+**Ya no inventa:** si no le llega tu voz, no pega un «Gracias.» que nadie dijo. Te avisa para que revises el micrófono.
+
+**Un consejo:** agrega en Ajustes los nombres y las palabras raras que usas, así las escribe bien.
 
 Si tienes la 1.0.2 o una más nueva, aprieta **Actualizar** dentro de Dictado. Si tienes una anterior, ciérralo desde su ícono, junto al reloj, e instala esta encima: tus dictados y tu clave se conservan.
 

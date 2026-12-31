@@ -54,7 +54,7 @@ class Motor(QObject):
         self.audio_listo.connect(self._encolar)
         self.fallo_micro.connect(self._sin_micro)
         self.texto_listo.connect(self._con_texto)
-        self.vacio.connect(lambda: self._cerrar_uno("No se oyó nada"))
+        self.vacio.connect(lambda: self._cerrar_uno("No oí tu voz. Revisa el micrófono", 3500))
         self.fallo_groq.connect(lambda e: self._cerrar_uno(e, 4500))
         self.reloj = QTimer(self, interval=20, timeout=self._paso)  # solo anda mientras hace falta mirar la tecla
         self.reloj.setTimerType(Qt.PreciseTimer)
@@ -206,8 +206,9 @@ class Motor(QObject):
                 self.vacio.emit()
                 return
             segundos = len(audio) / nucleo.HZ
+            nucleo.guardar_audio(ogg, self.config["guardar_audios"])
         try:
-            crudo = self.groq.transcribir(ogg, segundos)
+            crudo, otra = self.groq.transcribir(ogg, segundos)
         except nucleo.SinTexto:
             if previa:
                 archivo.unlink(missing_ok=True)
@@ -226,14 +227,15 @@ class Motor(QObject):
                 self.registro.agregar({"texto": "", "crudo": "", "segundos": round(segundos, 1), "pendiente": nombre})
             self.fallo_groq.emit(f"{motivo}. Quedó guardado para reintentar")
             return
-        texto = self.groq.corregir(crudo)
+        texto = self.groq.corregir(crudo, otra)
+        oido = {"crudo": crudo, **({"otra": otra} if otra else {})}
         self.registro.sumar(0, segundos, len(texto.split()), 1)
         if previa:
-            self.registro.cambiar(previa["id"], texto=texto, crudo=crudo, pendiente="")
+            self.registro.cambiar(previa["id"], texto=texto, pendiente="", **oido)
             archivo.unlink(missing_ok=True)
             self.texto_listo.emit({"texto": texto, "copiar": True})
         else:
-            self.registro.agregar({"texto": texto, "crudo": crudo, "segundos": round(segundos, 1)})
+            self.registro.agregar({"texto": texto, **oido, "segundos": round(segundos, 1)})
             self.texto_listo.emit({"texto": texto})
 
     def _cerrar_uno(self, aviso=None, ms=2200):
